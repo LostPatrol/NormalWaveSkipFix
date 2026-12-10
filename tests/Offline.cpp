@@ -115,6 +115,20 @@ void TestQueue() {
     Check(ledger.Reconcile(0, true).result == Result::Lost, "unobserved removals invalidate telemetry");
 }
 
+// Report one final result after actual creation or exhaustion, including exact chat text.
+void TestChatNotice() {
+    ChatNotice notice{L"shield"};
+    Check(!notice.Take(0, 3).repair, "capacity wait does not produce a chat result");
+    wchar_t text[128]{};
+    Check(FormatChat(text, std::size(text), notice.Take(1, 2)) > 0 &&
+        !std::wcscmp(text, L"NormalWaveSkipFix: shield-success"), "first created actor reports success");
+    Check(!notice.Take(3, 0).repair, "later creations do not repeat the line");
+    notice.repair = L"retry";
+    Check(FormatChat(text, std::size(text), notice.Take(0, 0)) > 0 &&
+        !std::wcscmp(text, L"NormalWaveSkipFix: retry-fail"), "exhausted attempts report failure");
+    Check(!notice.Take(0, 0).repair, "a failure line is consumed once");
+}
+
 // Serve as the original factory helper and encode its four arguments in the return value.
 uintptr_t GatewayTarget(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) noexcept {
     return a + 2 * b + 3 * c + 4 * d;
@@ -171,6 +185,7 @@ int main() {
     TestCenters();
     TestRetry();
     TestQueue();
+    TestChatNotice();
     TestGateways();
-    std::puts("offline recovery, retry, queue and factory gateway checks passed");
+    std::puts("offline recovery, retry, queue, chat and factory gateway checks passed");
 }

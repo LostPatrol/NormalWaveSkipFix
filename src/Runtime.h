@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include "Bindings.h"
+#include "Chat.h"
 #include "WavePolicy.h"
 
 namespace nws {
@@ -43,6 +44,10 @@ inline bool From(const void* returnAddress, uint32_t rva) noexcept { return retu
 // Write concise lifecycle and wave diagnostics beside the installed DLL.
 void Log(const char* format, ...) noexcept;
 
+// Initialize the optional local system-message route and post a final repair result.
+void InitChat(const game::pe::Image& image, uintptr_t base) noexcept;
+void PostChat(void* world, ChatResult result) noexcept;
+
 // Mark geometric sources so logs distinguish ordinary, player-side and rim recoveries.
 enum class Source : uint8_t { Stock, Player, ShieldInside, ShieldOutside, ShieldRim, Relaxed };
 
@@ -66,6 +71,7 @@ struct Attempt {
     int32_t queued{}, refineAttempts{}, refineFallbacks{};
     Vec center{};
     Anchor proof{};
+    const wchar_t* chatFailure{};
     Source source{Source::Stock};
     bool started{}, deferred{}, downed{}, scannedAnchors{}, projectionCall{}, projected{};
     bool usedAnchor{}, hasProof{}, relaxed{}, chosen{};
@@ -102,6 +108,7 @@ extern thread_local Attempt* currentAttempt;
 void* ObserveConstructor(void* slot, const void* source) noexcept;
 void ObserveQueueTick(void* owner, float delta, int32_t tick, void* tickFunction) noexcept;
 void ClearQueue(void* world) noexcept;
+bool ArmWaveNotice(uint64_t wave, const wchar_t* repair) noexcept;
 using ConstructorFn = void* (*)(void*, const void*);
 extern ConstructorFn stockConstructor;
 extern ComponentTick stockQueueTick;

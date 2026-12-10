@@ -76,6 +76,8 @@ int wmain(int argc, wchar_t** argv) {
         g::pe::openImage(view, nt.OptionalHeader.SizeOfImage, image)) {
         failed = g::Validate(image, static_cast<uintptr_t>(nt.OptionalHeader.ImageBase));
         if (failed && !g::Validate(image, reinterpret_cast<uintptr_t>(view))) failed = nullptr;
+        if (!failed && !g::ValidateChat(image, static_cast<uintptr_t>(nt.OptionalHeader.ImageBase)) &&
+            !g::ValidateChat(image, reinterpret_cast<uintptr_t>(view))) failed = "chat_contract";
         if (!failed && !VerifyTrampolines(image)) failed = "scratch_trampolines";
     }
     UnmapViewOfFile(view);
@@ -83,7 +85,7 @@ int wmain(int argc, wchar_t** argv) {
         std::fprintf(stderr, "binding_skipped %s\n", failed);
         return 1;
     }
-    std::printf("binding_compatible build=%u native_entries=pass call_relationships=pass scratch_trampolines=%zu\n",
+    std::printf("binding_compatible build=%u native_entries=pass call_relationships=pass chat_contract=pass scratch_trampolines=%zu\n",
         g::Build, std::size(Targets));
     return 0;
 }

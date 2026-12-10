@@ -68,12 +68,14 @@ bool WaveActive(void* manager) noexcept {
 // On the same manager, retire a pending attempt and restore its first sampled interval.
 void Cancel(void* currentManager, const char* reason) noexcept {
     if (!pending.wave) return;
-    if (currentManager && currentManager == activeManager) {
+    const bool sameMission = currentManager && currentManager == activeManager;
+    if (sameMission) {
         const float interval = static_cast<float>(pending.interval);
         std::memcpy(static_cast<unsigned char*>(currentManager) + game::NormalTime, &interval, sizeof(interval));
     }
     Log("wave=%llu cancelled reason=%s next=%d", static_cast<unsigned long long>(pending.wave), reason, pending.interval);
     pending = {};
+    if (sameMission) PostChat(activeWorld, {L"retry", false});
 }
 
 // Start tagging a due wave at the stock difficulty sample.
@@ -96,6 +98,26 @@ const char* Failure(const Attempt& attempt) noexcept {
     return "center_failed";
 }
 
+// Name the actual intervention, or the final stage where recovery stopped.
+const wchar_t* RepairType(const Attempt& attempt) noexcept {
+    if (attempt.shieldCount && !attempt.chosen) return L"shield";
+    switch (attempt.source) {
+    case Source::Player: return L"player-reference";
+    case Source::ShieldInside:
+    case Source::ShieldOutside:
+    case Source::ShieldRim: return L"shield";
+    case Source::Relaxed: return L"connectivity";
+    case Source::Stock: break;
+    }
+    if (attempt.number > 1) return L"retry";
+    if (attempt.downed) return L"downed-player";
+    if (attempt.chosen) return nullptr;
+    if (!attempt.pawnCount && !attempt.projectionCall) return L"no-eligible-player";
+    if (!attempt.projectionCall) return L"pathfinder";
+    if (!attempt.projected) return L"projection";
+    return attempt.relaxed ? L"connectivity" : L"center";
+}
+
 // Reuse the original timer store to schedule a short retry or resume the sampled interval.
 int32_t FinishAttempt(const void* bins, Attempt& attempt) noexcept {
     if (attempt.deferred) return RetrySeconds;
@@ -111,6 +133,11 @@ int32_t FinishAttempt(const void* bins, Attempt& attempt) noexcept {
             SourceName(attempt.source), attempt.shieldCount, attempt.anchorCount,
             attempt.center.x, attempt.center.y, attempt.center.z, attempt.refineAttempts,
             attempt.refineFallbacks, attempt.queued, normalInterval);
+        if (const auto* repair = RepairType(attempt)) {
+            if (!attempt.queued) attempt.chatFailure = repair;
+            else if (!ArmWaveNotice(attempt.wave, repair))
+                Log("wave=%llu chat_result_untracked", wave);
+        }
         pending = {};
         return normalInterval;
     }
@@ -129,6 +156,7 @@ int32_t FinishAttempt(const void* bins, Attempt& attempt) noexcept {
     }
     Log("wave=%llu attempt=%d skipped reason=%s retryable=%d elapsed=%.2f next=%d",
         wave, attempt.number, reason, retryable, pending.activeTime, normalInterval);
+    attempt.chatFailure = RepairType(attempt);
     pending = {};
     return normalInterval;
 }
@@ -240,6 +268,7 @@ void OnWaveTick(void* manager, float delta, int32_t tick, void* tickFunction) no
     currentAttempt = &attempt;
     stockWaveTick(manager, delta, tick, tickFunction);
     currentAttempt = nullptr;
+    if (attempt.chatFailure) PostChat(world, {attempt.chatFailure, false});
 }
 
 // Cancel recovery when the stock wave component receives the match-ended event.
@@ -288,6 +317,7 @@ void Install() noexcept {
         Log("binding_skipped reason=%s", failed);
         return;
     }
+    InitChat(image, base);
     if (MH_Initialize() != MH_OK) {
         Log("minhook_initialization_failed");
         return;

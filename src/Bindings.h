@@ -9,7 +9,12 @@ namespace pe = ewi::bindings;
 // Identify the reviewed PE before any engine memory is accessed.
 inline constexpr uint32_t Build = 27111607, TimeStamp = 0x6b1133cf, ImageSize = 0x6c11000;
 // User-facing version reported by the DLL and matched by the package script.
-inline constexpr char Version[] = "0.1.0";
+inline constexpr char Version[] = "0.1.1";
+
+// Look up the game's local MessagingSubSystem and append its native system-message struct.
+inline constexpr uint32_t MessagingClass = 0x1b825c0, GameInstanceSubsystem = 0x3a93d60, AppendChat = 0x16b6860;
+// EChatMessageType::ES_Game renders through the chat HUD's game-message format.
+inline constexpr uint8_t GameChatType = 1;
 
 // Keep detour entries separate from Enemy Wave Indicator's reviewed spans.
 inline constexpr uint32_t WaveTick = 0x166c2b0, WeightedChoice = 0x19fed50, PlayerAlive = 0x1541d00;
@@ -122,6 +127,28 @@ inline constexpr Call Calls[] = {
     {NormalParents[3], 0x1a02bb0}, {NormalParents[4], 0x1667d70},
     {0x3c18b3b, SweepObjects},
 };
+
+// Verify message lookup, copying and dispatch independently from gameplay hooks.
+inline bool ValidateChat(const pe::Image& image, uintptr_t pointerBase) noexcept {
+    constexpr Window chatWindows[] = {
+        {"messaging class", MessagingClass, "4c8bdc4881ec88000000488b0577fe7b04"},
+        {"game instance subsystem", GameInstanceSubsystem, "48895c2408574883ec20488bda4885c97467"},
+        {"chat append and copy", AppendChat, "48895c24104889742418574881ec8000000048634140488bf94883c1484c8d044049c1e0054903c8e8b393ffff"},
+        {"chat string and sender layout", 0x16afc48, "488b02488bf2488901488bf90fb642084883c2108841084883c110e868ef1aff0fb64620488d5628488d4f28884720e854ef1aff"},
+        {"chat delegate broadcast", 0x16b6926, "488d4f30488d542420e80ce021ff"},
+    };
+    for (const auto& window : chatWindows) {
+        pe::Bytes bytes{};
+        if (!pe::parseBytes(window.bytes, bytes, false) ||
+            !pe::sectionSpan(image, window.rva, bytes.size, pe::Executable) ||
+            !pe::matches(image, window.rva, bytes)) return false;
+    }
+    uint64_t enumName{}, enumValue{};
+    return pe::read(image, 0x504de98, enumName) && enumName >= pointerBase &&
+        enumName - pointerBase < image.size &&
+        pe::named(image, static_cast<uint32_t>(enumName - pointerBase), "EChatMessageType::ES_Game") &&
+        pe::read(image, 0x504dea0, enumValue) && enumValue == GameChatType;
+}
 
 // Match the supported PE and all code/field relationships before installing hooks.
 inline const char* Validate(const pe::Image& image, uintptr_t pointerBase) noexcept {

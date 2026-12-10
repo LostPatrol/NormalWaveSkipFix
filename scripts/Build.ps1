@@ -26,7 +26,7 @@ $dist = (New-Item -ItemType Directory -Path (Join-Path $project 'dist') -Force).
 $minHookSources = @('src/buffer.c', 'src/hook.c', 'src/trampoline.c', 'src/hde/hde64.c') |
     ForEach-Object { Join-Path $minHook $_ }
 $minHookObjects = @('buffer.obj', 'hook.obj', 'trampoline.obj', 'hde64.obj')
-$sources = @('main.cpp', 'Navigation.cpp', 'QueueTelemetry.cpp') | ForEach-Object { Join-Path $src $_ }
+$sources = @('main.cpp', 'Navigation.cpp', 'QueueTelemetry.cpp', 'Chat.cpp') | ForEach-Object { Join-Path $src $_ }
 $cpp = @('/nologo', '/std:c++17', '/O2', '/MT', '/EHsc', '/W4', '/WX', '/utf-8',
     "/I$src", "/I$bindings", "/I$(Join-Path $minHook 'include')")
 

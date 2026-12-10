@@ -23,6 +23,7 @@ struct Summary {
     uint64_t wave{};
     int32_t queued{}, created{}, failed{}, prevCreated{}, prevFailed{}, prevRemaining{-1}, prevCapacity{-1};
     int32_t remaining{}, atCapacity{};
+    ChatNotice notice{};
 };
 
 // Slot attribution follows one active mission's stock spawn manager.
@@ -106,10 +107,20 @@ void ReportQueue(void* owner, const Array<unsigned char>& array) noexcept {
             group.prevCreated = group.created;
             group.prevFailed = group.failed;
         }
+        const auto result = group.notice.Take(group.created, group.remaining);
         if (!group.remaining) group = {};
+        if (result.repair) PostChat(queueWorld, result);
     }
 }
 } // namespace
+
+// Attach the result line only to a real, attributed recovery submission.
+bool ArmWaveNotice(uint64_t wave, const wchar_t* repair) noexcept {
+    auto& group = Group(wave);
+    if (group.wave != wave) return false;
+    group.notice.repair = repair;
+    return true;
+}
 
 // Recognize only the reviewed stock chain, allowing transparent DLL frames between it.
 bool NormalTrace(uint32_t leafReturn) noexcept {

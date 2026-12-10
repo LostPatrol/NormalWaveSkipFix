@@ -7,7 +7,7 @@ Recovers Deep Rock Galactic's unannounced natural waves when the stock director 
 
 ## Install
 
-1. Download the ZIP from the [v0.1.0 prerelease](https://github.com/LostPatrol/NormalWaveSkipFix/releases/tag/v0.1.0). Close the game and enable UE4SS in MintCat.
+1. Download the ZIP from the [v0.1.1 prerelease](https://github.com/LostPatrol/NormalWaveSkipFix/releases/tag/v0.1.1). Close the game and enable UE4SS in MintCat.
 2. Choose **Add Mod → Local**, select the ZIP, enable the mod, and save.
 3. Launch through MintCat. The log beside the DLL reports `hooks_active` when the game build matches.
 
@@ -19,6 +19,6 @@ For a manual UE4SS Lite install, extract `main.dll` into `FSD/Binaries/Win64/ue4
 - Place an active Gunner shield across a short tunnel mouth. Compare the same squad position with and without the shield. Check where the wave appears and whether the enemies can reach that side of the shield.
 - Temporarily seal the squad off, then reopen a route within the recovery window. Check that one wave enters the stock queue.
 
-`NormalWaveSkipFix.log` records each attempt, its selected center, the requests entering the queue, and creation outcomes. Share the log from the relevant session with a short description of the terrain.
+The host's chat shows one line per recovery outcome, for example `NormalWaveSkipFix: shield-success` or `NormalWaveSkipFix: retry-fail`. Success is shown when the first enemy from the recovered wave is created. `NormalWaveSkipFix.log` records each attempt, queue submissions and creation outcomes.
 
 See [build from source](docs/build.md) for the Windows build requirements.
