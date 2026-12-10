@@ -9,7 +9,7 @@ namespace pe = ewi::bindings;
 // Identify the reviewed PE before any engine memory is accessed.
 inline constexpr uint32_t Build = 27284476, TimeStamp = 0x6b1a7457, ImageSize = 0x6c16000;
 // User-facing version reported by the DLL and matched by the package script.
-inline constexpr char Version[] = "0.1.2";
+inline constexpr char Version[] = "0.2.0";
 
 // Look up the game's local MessagingSubSystem and append its native system-message struct.
 inline constexpr uint32_t MessagingClass = 0x1b84da0, GameInstanceSubsystem = 0x3a98100, AppendChat = 0x16b7af0;
@@ -102,11 +102,14 @@ inline constexpr Window Windows[] = {
     {"possessed pawn", 0x1668e4a, "488b98500200004885db7459e8850856"},
     {"class base chain", 0x1668e5f, "4c8d4030486340383b42387f"},
     {"pawn translation", 0x1668f4b, "0f1088d0010000"},
+    {"raw midpoint and projection radius", 0x1669323, "f30f10459c488d442460f30f58057743fe0248894424284c8d4d90"},
+    {"stock center radius", 0x16693e0, "f30f10459c488d442440f30f58057ed86c03"},
     {"project result", ProjectReturn, "84c00f8421010000"},
     {"connectivity result", ConnectedReturn, "84c00f8497000000"},
     {"center result", CenterReturn, "84c0746033d2"},
     {"spawn manager", 0x166d52c, "488b83280100004885c00f84d701000080bb"},
     {"normal pause/timer", 0x166d57e, "80bb1101000000741d83bb48010000007514f30f108338010000f30f5cc6f30f118338010000"},
+    {"normal timer due condition", 0x166d6cb, "0f2fb338010000723f80bb11010000007436"},
     {"normal timer write", IntervalReturn, "660f6ec00f5bc0f30f118338010000"},
     {"factory condition", 0x161ab96, "4c8d4640488bd34c8d4d58488bc8e857d517024c8bf84885c00f84740200"},
     {"queue removal", 0x161ae83, "8d42ff498bcc4189442408e86d0fffff"},

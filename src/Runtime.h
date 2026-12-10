@@ -49,7 +49,7 @@ void InitChat(const game::pe::Image& image, uintptr_t base) noexcept;
 void PostChat(void* world, ChatResult result) noexcept;
 
 // Mark geometric sources so logs distinguish ordinary, player-side and rim recoveries.
-enum class Source : uint8_t { Stock, Player, ShieldInside, ShieldOutside, ShieldRim, Relaxed };
+enum class Source : uint8_t { Stock, Player, ShieldInside, ShieldOutside, ShieldRim, Direct };
 
 // Support stock four-player teams and reasonable custom lobby sizes without heap work.
 inline constexpr size_t PlayerLimit = 16, AnchorLimit = 16;
@@ -69,12 +69,12 @@ struct Attempt {
     std::array<Shield, PlayerLimit> shields{};
     size_t pawnCount{}, anchorCount{}, shieldCount{};
     int32_t queued{}, refineAttempts{}, refineFallbacks{};
-    Vec center{};
-    Anchor proof{};
+    Vec center{}, midpoint{};
+    float searchRadius{};
     const wchar_t* chatFailure{};
     Source source{Source::Stock};
     bool started{}, deferred{}, downed{}, scannedAnchors{}, projectionCall{}, projected{};
-    bool usedAnchor{}, hasProof{}, relaxed{}, chosen{};
+    bool usedAnchor{}, stockConnection{}, lastAttempt{}, directSearched{}, directReady{}, chosen{};
 };
 
 // Enumerate the stock possessed dwarf pawns and use real downed pawns only when nobody is alive.
@@ -83,7 +83,7 @@ void CollectPawns(Attempt& attempt) noexcept;
 // Provide an alternative projected origin only when the stock team projection fails.
 bool RecoverProjection(Attempt& attempt, void* pathfinder, const Vec* origin, float radius, Vec* out) noexcept;
 
-// Test other player/edge references before relaxing the single-player connectivity gate.
+// Record the stock connection and allow the center hook to qualify any fallback.
 bool RecoverConnection(Attempt& attempt, void* pathfinder, const Vec* player, const Vec* origin) noexcept;
 
 // Try validated recovery anchors when the stock natural-wave center fails.

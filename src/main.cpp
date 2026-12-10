@@ -65,14 +65,16 @@ bool WaveActive(void* manager) noexcept {
         Read<uint8_t>(manager, game::WavesStarted) && Read<uint8_t>(spawner, game::SpawningEnabled);
 }
 
+// Write the stock timer on the game thread.
+void SetNormalTime(void* manager, float interval) noexcept {
+    std::memcpy(static_cast<unsigned char*>(manager) + game::NormalTime, &interval, sizeof(interval));
+}
+
 // On the same manager, retire a pending attempt and restore its first sampled interval.
 void Cancel(void* currentManager, const char* reason) noexcept {
     if (!pending.wave) return;
     const bool sameMission = currentManager && currentManager == activeManager;
-    if (sameMission) {
-        const float interval = static_cast<float>(pending.interval);
-        std::memcpy(static_cast<unsigned char*>(currentManager) + game::NormalTime, &interval, sizeof(interval));
-    }
+    if (sameMission) SetNormalTime(currentManager, static_cast<float>(pending.interval));
     Log("wave=%llu cancelled reason=%s next=%d", static_cast<unsigned long long>(pending.wave), reason, pending.interval);
     pending = {};
     if (sameMission) PostChat(activeWorld, {L"retry", false});
@@ -84,6 +86,7 @@ int32_t StartAttempt(const void* bins, Attempt& attempt) noexcept {
     attempt.wave = pending.wave ? pending.wave : ++nextWave;
     attempt.difficulty = pending.wave ? pending.difficulty : stockChoice(bins);
     attempt.number = pending.attempts + 1;
+    attempt.lastAttempt = pending.IsFinalAttempt();
     // A scripted phase can raise the stock block after Tick has decremented the short timer.
     attempt.deferred = pending.wave && Read<int32_t>(attempt.manager, game::NormalBlockers) != 0;
     if (!attempt.deferred) CollectPawns(attempt);
@@ -100,13 +103,14 @@ const char* Failure(const Attempt& attempt) noexcept {
 
 // Name the actual intervention, or the final stage where recovery stopped.
 const wchar_t* RepairType(const Attempt& attempt) noexcept {
+    if (attempt.directSearched && !attempt.chosen) return L"direct-center";
     if (attempt.shieldCount && !attempt.chosen) return L"shield";
     switch (attempt.source) {
     case Source::Player: return L"player-reference";
     case Source::ShieldInside:
     case Source::ShieldOutside:
     case Source::ShieldRim: return L"shield";
-    case Source::Relaxed: return L"connectivity";
+    case Source::Direct: return L"direct-center";
     case Source::Stock: break;
     }
     if (attempt.number > 1) return L"retry";
@@ -115,7 +119,7 @@ const wchar_t* RepairType(const Attempt& attempt) noexcept {
     if (!attempt.pawnCount && !attempt.projectionCall) return L"no-eligible-player";
     if (!attempt.projectionCall) return L"pathfinder";
     if (!attempt.projected) return L"projection";
-    return attempt.relaxed ? L"connectivity" : L"center";
+    return L"center";
 }
 
 // Reuse the original timer store to schedule a short retry or resume the sampled interval.
@@ -123,6 +127,10 @@ int32_t FinishAttempt(const void* bins, Attempt& attempt) noexcept {
     if (attempt.deferred) return RetrySeconds;
     const int32_t normalInterval = pending.wave ? pending.interval : stockChoice(bins);
     const auto wave = static_cast<unsigned long long>(attempt.wave);
+    if (attempt.directSearched)
+        Log("wave=%llu attempt=%d direct_search midpoint=(%.0f,%.0f,%.0f) radius=%.0f found=%d",
+            wave, attempt.number, attempt.midpoint.x, attempt.midpoint.y, attempt.midpoint.z,
+            attempt.searchRadius, attempt.directReady);
     const bool dispatched = attempt.chosen || attempt.queued > 0;
     if (dispatched) {
         const char* outcome = attempt.queued ? "dispatched" :
@@ -197,7 +205,7 @@ bool OnProject(void* nav, uint8_t mode, uint8_t size, const Vec* origin, float r
     return stockProject(nav, mode, size, origin, radius, out);
 }
 
-// Narrow the relaxed gate to the original normal-wave connectivity call.
+// Scope the deferred connectivity decision to the audited natural-wave call.
 bool OnConnected(void* nav, uint8_t mode, uint8_t size, const Vec* player, const Vec* origin) noexcept {
     const void* caller = _ReturnAddress();
     auto* attempt = currentAttempt;
@@ -259,7 +267,7 @@ void OnWaveTick(void* manager, float delta, int32_t tick, void* tickFunction) no
         else {
             const bool paused = Read<int32_t>(manager, game::NormalBlockers) != 0;
             pending.Advance(delta, paused);
-            if (!pending.CanRetry()) Cancel(manager, "retry_time_limit");
+            if (pending.DueAtDeadline(paused)) SetNormalTime(manager, 0.0f);
         }
     }
     Attempt attempt;

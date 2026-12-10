@@ -11,6 +11,8 @@ namespace nws {
 inline constexpr uint8_t PathSize = 2, ProjectionMode = 1, CenterMode = 0;
 // Distances are Unreal centimeters. Only a recovered center uses the distance band.
 inline constexpr float PlayerProjection = 300.0f, BaseSearch = 3000.0f, DistanceSlack = 500.0f;
+// The stock projection receives R plus this padding, while center selection receives R plus BaseSearch.
+inline constexpr float StockProjectionPadding = 300.0f;
 // Allow per-frame timers to preserve stock pause behavior during the recovery window.
 inline constexpr int RetrySeconds = 1, MaxAttempts = 13;
 inline constexpr float RetryLimit = 12.0f;
@@ -52,6 +54,16 @@ struct RetryWindow {
     // Both bounds apply, even when a timer or task state is changed by another mod.
     bool CanRetry() const noexcept {
         return attempts < MaxAttempts && activeTime < RetryLimit;
+    }
+
+    // The last allowed attempt can use the disconnected search after all other choices fail.
+    bool IsFinalAttempt() const noexcept {
+        return wave && (attempts >= MaxAttempts - 1 || activeTime >= RetryLimit);
+    }
+
+    // Run the final stock attempt on the deadline even if the short timer still has time left.
+    bool DueAtDeadline(bool paused) const noexcept {
+        return wave && !paused && activeTime >= RetryLimit;
     }
 };
 

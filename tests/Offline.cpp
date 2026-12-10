@@ -8,9 +8,11 @@ using namespace nws;
 
 // Mock graph coordinates give the two shield-side references different components.
 constexpr Vec Inside{120.0f, 0.0f, 0.0f}, Outside{-220.0f, 0.0f, 0.0f};
-// A stock success can be toggled separately from both recovery sides.
-bool stockPoint{}, insidePoint{}, shortOutside{};
-int centerCalls{};
+// A stock success can be toggled separately from alternate placement and route checks.
+bool stockPoint{}, insidePoint{}, shortOutside{}, blockedExit{}, projectStock{}, projectDirect{};
+int centerCalls{}, connectionCalls{};
+Vec directPoint{};
+float stockProjectionRadius = StockProjectionPadding;
 // Verify the gateways preserve four native arguments while observing their slot context.
 int prepareCalls{}, successCalls{};
 void* seenOwner{};
@@ -23,11 +25,22 @@ void Check(bool ok, const char* expectation) {
     std::exit(1);
 }
 
-// A sealed stock projection returns false and leaves the original destination untouched.
-bool Project(void*, uint8_t, uint8_t, const Vec*, float, Vec*) { return false; }
+// The isolated surface is visible only to probes that come within projection range.
+bool Project(void*, uint8_t, uint8_t, const Vec* origin, float radius, Vec* out) {
+    if (projectStock && radius == stockProjectionRadius) {
+        *out = *origin;
+        return true;
+    }
+    if (!projectDirect || DistanceSquared(*origin, directPoint) > radius * radius) return false;
+    *out = directPoint;
+    return true;
+}
 
 // The toy navigation graph uses X sign for its two disconnected regions.
-bool Connected(void*, uint8_t, uint8_t, const Vec* a, const Vec* b) { return (a->x < 0) == (b->x < 0); }
+bool Connected(void*, uint8_t, uint8_t, const Vec* a, const Vec* b) {
+    ++connectionCalls;
+    return (a->x < 0) == (b->x < 0) && !(blockedExit && b->x == Outside.x);
+}
 
 // The stock mock accepts whichever side has a legal center in the current case.
 bool Center(void*, uint8_t, uint8_t, const Vec* origin, float, Vec* out) {
@@ -51,16 +64,24 @@ void TestCenters() {
     Vec out{};
     work.scannedAnchors = true;
     work.pawnCount = 1;
-    stockPoint = true;
+    projectStock = stockPoint = true;
+    Check(RecoverProjection(work, nullptr, &original, StockProjectionPadding, &out) &&
+        RecoverConnection(work, nullptr, &original, &out) && work.stockConnection,
+        "stock origin and stock connection take precedence");
     Check(RecoverCenter(work, nullptr, &original, BaseSearch, &out) && out.x == 2900 && centerCalls == 1,
         "stock center passed through once");
 
     work = {};
     work.scannedAnchors = true;
     work.pawnCount = 2;
+    work.pawns[0].position = Inside;
     work.pawns[1].position = Outside;
-    Check(RecoverConnection(work, nullptr, &Inside, &Outside) && work.source == Source::Player && !work.relaxed,
+    Check(RecoverConnection(work, nullptr, &Inside, &Outside) && !work.stockConnection &&
+        RecoverCenter(work, nullptr, &Outside, BaseSearch, &out) && work.source == Source::Player && out.x == -3000,
         "single disconnected reference can use an alternate dwarf");
+    work.pawnCount = 1;
+    Check(!RecoverCenter(work, nullptr, &Outside, BaseSearch, &out) && !work.directSearched,
+        "ordinary disconnected centers remain pending");
 
     work = {};
     work.scannedAnchors = true;
@@ -68,31 +89,98 @@ void TestCenters() {
     work.anchorCount = 2;
     work.anchors[0] = {Inside, Source::ShieldInside};
     work.anchors[1] = {Outside, Source::ShieldOutside};
-    stockPoint = false;
+    projectStock = stockPoint = false;
+    work.lastAttempt = true;
     centerCalls = 0;
     Check(RecoverProjection(work, nullptr, &original, PlayerProjection, &out) && out.x == Inside.x,
         "failed stock projection selects the player-side shield anchor");
+    Check(RecoverConnection(work, nullptr, &original, &Inside), "shield anchors reach center qualification");
     Check(RecoverCenter(work, nullptr, &Inside, BaseSearch, &out) &&
-        work.source == Source::ShieldOutside && out.x == -3000 && centerCalls == 2,
-        "short interior recovers to the verified outside component");
+        work.source == Source::ShieldOutside && out.x == -3000 && centerCalls == 2 && !work.directSearched,
+        "verified shield exit takes priority even on the last attempt");
+    work.lastAttempt = false;
     insidePoint = true;
     Check(RecoverCenter(work, nullptr, &Inside, BaseSearch, &out) && work.source == Source::ShieldInside && out.x == 3000,
         "legal player-side center has priority");
     insidePoint = false;
+    blockedExit = true;
+    Check(!RecoverCenter(work, nullptr, &Inside, BaseSearch, &out), "a shield center must reach its verified exit");
+    blockedExit = false;
     shortOutside = true;
     Check(!RecoverCenter(work, nullptr, &Inside, BaseSearch, &out), "outside placement too close is rejected");
+    shortOutside = false;
+}
+
+// Require the final attempt, the raw stock midpoint and the derived R plus 30 m boundary.
+void TestDirectCenter() {
+    constexpr Vec midpoint{8000.0f, 1200.0f, -2400.0f};
+    constexpr float spread = 800.0f;
+    const Attempt initial = [&] {
+        Attempt work;
+        work.scannedAnchors = true;
+        work.pawnCount = 2;
+        work.pawns[0].position = {midpoint.x - 700.0f, midpoint.y, midpoint.z};
+        work.pawns[1].position = {midpoint.x + 700.0f, midpoint.y, midpoint.z};
+        return work;
+    }();
+    const float projectionRadius = spread + StockProjectionPadding;
+    Vec out{};
+    projectDirect = true;
+    directPoint = {midpoint.x + 3600.0f, midpoint.y, midpoint.z};
+
+    Attempt work = initial;
+    work.lastAttempt = true;
+    Check(!RecoverCenter(work, nullptr, &midpoint, spread + BaseSearch, &out) && !work.directSearched,
+        "a final attempt requires a captured stock projection origin");
+
+    work = initial;
+    Check(!RecoverProjection(work, nullptr, &midpoint, projectionRadius, &out) && !work.directSearched,
+        "no-P failures wait until the last attempt");
+
+    work = initial;
+    work.lastAttempt = true;
+    centerCalls = connectionCalls = 0;
+    Check(RecoverProjection(work, nullptr, &midpoint, projectionRadius, &out) &&
+        work.directReady && work.searchRadius == spread + BaseSearch && out.x == directPoint.x,
+        "the final no-P attempt searches from the stock midpoint at R plus 30 m");
+    Check(RecoverConnection(work, nullptr, &work.pawns[0].position, &out) &&
+        RecoverCenter(work, nullptr, &out, work.searchRadius, &out) &&
+        work.source == Source::Direct && out.x == directPoint.x && centerCalls == 0 && connectionCalls == 0,
+        "dispatch reuses the same direct center without an extra search or reachability call");
+
+    work = initial;
+    work.lastAttempt = true;
+    stockProjectionRadius = projectionRadius;
+    projectStock = true;
+    Check(RecoverProjection(work, nullptr, &midpoint, projectionRadius, &out) && !work.directSearched &&
+        RecoverConnection(work, nullptr, &work.pawns[0].position, &out) &&
+        RecoverCenter(work, nullptr, &out, spread + BaseSearch, &out) && work.source == Source::Direct,
+        "a valid P can still use the final fallback after ordinary center selection fails");
+    projectStock = false;
+    stockProjectionRadius = StockProjectionPadding;
+
+    work = initial;
+    work.lastAttempt = true;
+    directPoint.x = midpoint.x + spread + BaseSearch + 20.0f;
+    Check(!RecoverProjection(work, nullptr, &midpoint, projectionRadius, &out) && work.directSearched && !work.directReady,
+        "a projected point outside the R plus 30 m sphere remains ineligible");
+    projectDirect = false;
 }
 
 // Check that pauses preserve the retry budget and both limits eventually retire it.
 void TestRetry() {
     RetryWindow retry{1, 400, 150, 1, 0.0f};
     retry.Advance(100.0f, true);
-    Check(retry.activeTime == 0.0f && retry.CanRetry(), "paused recovery retains its time budget");
+    Check(retry.activeTime == 0.0f && retry.CanRetry() && !retry.IsFinalAttempt(),
+        "paused recovery retains its time budget");
     retry.Advance(RetryLimit - 1.0f, false);
     Check(retry.CanRetry(), "recovery remains eligible inside its time budget");
     retry.Advance(1.0f, false);
-    Check(!retry.CanRetry(), "time budget expires");
+    Check(!retry.CanRetry() && retry.IsFinalAttempt() && retry.DueAtDeadline(false) && !retry.DueAtDeadline(true),
+        "time budget makes the final attempt due on the unpaused tick");
     retry.activeTime = 0.0f;
+    retry.attempts = MaxAttempts - 1;
+    Check(retry.IsFinalAttempt() && !retry.DueAtDeadline(false), "attempt cap marks the last scheduled attempt");
     retry.attempts = MaxAttempts;
     Check(!retry.CanRetry(), "attempt budget expires independently");
 }
@@ -183,6 +271,7 @@ AliveFn stockAlive{};
 // Execute the isolated policy checks without starting the game.
 int main() {
     TestCenters();
+    TestDirectCenter();
     TestRetry();
     TestQueue();
     TestChatNotice();

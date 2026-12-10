@@ -21,6 +21,10 @@ constexpr float Clearance = 35.0f, SurfaceLift = 65.0f, SupportDepth = 260.0f;
 constexpr uint8_t WorldStaticObject = 0, NoDebugDraw = 0;
 // Cache a small number of live shield identities without retaining game objects.
 constexpr size_t ShieldHistory = 24;
+// Sample the stock distance band from its outer edge toward its inner edge.
+constexpr int DirectRings = 3;
+// A local projection can reach surfaces between neighboring probes.
+constexpr float DirectProbeFraction = 0.25f;
 // Ground rim seeds are tried in eight directions and at the participant's actual altitude.
 constexpr Vec Directions[] = {
     {1, 0, 0}, {0.707107f, 0.707107f, 0}, {0, 1, 0}, {-0.707107f, 0.707107f, 0},
@@ -202,12 +206,66 @@ void BuildAnchors(Attempt& attempt, void* nav) noexcept {
     }
 }
 
-// Check a proposed recovered center against the real squad and its selected nav region.
-bool FallbackCenter(const Attempt& attempt, void* nav, const Anchor& anchor, float radius, Vec value) noexcept {
+// Keep ordinary alternative centers near the real squad.
+bool FitsSquad(const Attempt& attempt, float radius, Vec value) noexcept {
     float nearest = std::numeric_limits<float>::infinity();
     for (size_t j = 0; j < attempt.pawnCount; ++j)
         nearest = std::min(nearest, DistanceSquared(attempt.pawns[j].position, value));
-    return WithinRecoveryDistance(value, radius, nearest) && Connects(nav, value, anchor.position);
+    return WithinRecoveryDistance(value, radius, nearest);
+}
+
+// A regular recovery center must be reachable from at least one actual dwarf.
+bool ReachesPawn(const Attempt& attempt, void* nav, Vec center) noexcept {
+    for (size_t i = 0; i < attempt.pawnCount; ++i)
+        if (Connects(nav, center, attempt.pawns[i].position)) return true;
+    return false;
+}
+
+// Keep exceptional centers outside the active shield volumes.
+bool OutsideShields(const Attempt& attempt, Vec center) noexcept {
+    for (size_t i = 0; i < attempt.shieldCount; ++i)
+        if (InShield(center, attempt.shields[i])) return false;
+    return true;
+}
+
+// Accept the temporary shield barrier after proving the route to a terrain-checked rim.
+bool ReachesShieldExit(const Attempt& attempt, void* nav, const Anchor& anchor, Vec center) noexcept {
+    return (anchor.source == Source::ShieldOutside || anchor.source == Source::ShieldRim) &&
+        OutsideShields(attempt, center) && Connects(nav, center, anchor.position);
+}
+
+// Find a stock navigation surface around the original midpoint, without a route to a pawn.
+bool FindDirectCenter(Attempt& attempt, void* nav) noexcept {
+    if (!attempt.lastAttempt || !attempt.projectionCall || !attempt.pawnCount || attempt.directSearched) return false;
+    const float inner = BaseSearch - DistanceSlack;
+    const float outer = attempt.searchRadius;
+    const Vec midpoint = attempt.midpoint;
+    if (!Valid(midpoint) || !std::isfinite(outer) || outer < inner) return false;
+    attempt.directSearched = true;
+    const float probeRange = std::max(PlayerProjection, outer * DirectProbeFraction);
+    for (int ring = 0; ring < DirectRings; ++ring) {
+        const float distance = outer - (outer - inner) * (static_cast<float>(ring) + 0.5f) / DirectRings;
+        for (int x = -1; x <= 1; ++x) {
+            for (int y = -1; y <= 1; ++y) {
+                for (int z = -1; z <= 1; ++z) {
+                    const int lengthSquared = x*x + y*y + z*z;
+                    if (!lengthSquared) continue;
+                    const float scale = distance / std::sqrt(static_cast<float>(lengthSquared));
+                    const Vec seed{midpoint.x + x*scale, midpoint.y + y*scale, midpoint.z + z*scale};
+                    Vec candidate{};
+                    if (!ProjectNear(nav, seed, probeRange, candidate)) continue;
+                    const float fromMidpoint = DistanceSquared(midpoint, candidate);
+                    if (DistanceSquared(seed, candidate) > probeRange * probeRange ||
+                        fromMidpoint < inner * inner || fromMidpoint > outer * outer ||
+                        !OutsideShields(attempt, candidate)) continue;
+                    attempt.center = candidate;
+                    attempt.directReady = true;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
 }
 
 // Keep the chosen center and source with this normal attempt for queue attribution.
@@ -251,61 +309,63 @@ void CollectPawns(Attempt& attempt) noexcept {
 // Preserve the stock projection on success and use a validated local seed on failure.
 bool RecoverProjection(Attempt& attempt, void* nav, const Vec* origin, float radius, Vec* out) noexcept {
     attempt.projectionCall = true;
+    attempt.midpoint = *origin;
+    attempt.searchRadius = (radius - StockProjectionPadding) + BaseSearch;
     if (stockProject(nav, ProjectionMode, PathSize, origin, radius, out) && Valid(*out)) {
         attempt.projected = true;
         return true;
     }
     BuildAnchors(attempt, nav);
-    if (!attempt.anchorCount) return false;
-    attempt.projected = attempt.usedAnchor = attempt.hasProof = true;
-    attempt.proof = attempt.anchors[0];
-    *out = attempt.proof.position;
-    return true;
-}
-
-// Try the other eligible dwarves and the verified shield edges before the final fallback.
-bool RecoverConnection(Attempt& attempt, void* nav, const Vec* player, const Vec* origin) noexcept {
-    if (stockConnected(nav, ProjectionMode, PathSize, player, origin) || attempt.usedAnchor) return true;
-    for (size_t i = 0; i < attempt.pawnCount; ++i) {
-        const auto& alternative = attempt.pawns[i].position;
-        if (DistanceSquared(*player, alternative) > 0.0f && Connects(nav, alternative, *origin)) {
-            attempt.source = Source::Player;
-            return true;
-        }
-    }
-    BuildAnchors(attempt, nav);
-    for (size_t i = 0; i < attempt.anchorCount; ++i) {
-        if (!Connects(nav, attempt.anchors[i].position, *origin)) continue;
-        attempt.proof = attempt.anchors[i];
-        attempt.hasProof = true;
+    if (attempt.anchorCount) {
+        attempt.projected = attempt.usedAnchor = true;
+        *out = attempt.anchors[0].position;
         return true;
     }
-    // A relaxed gate still runs the stock center search and all downstream spawn checks.
-    attempt.relaxed = true;
+    if (!FindDirectCenter(attempt, nav)) return false;
+    // Reuse the verified final point as P so the native call chain reaches its center hook.
+    *out = attempt.center;
     return true;
 }
 
-// Keep one stock dispatch and choose an alternate center only before any enemies are queued.
+// Let the scoped center hook handle a failed gate and verify any replacement before dispatch.
+bool RecoverConnection(Attempt& attempt, void* nav, const Vec* player, const Vec* origin) noexcept {
+    if (!attempt.usedAnchor && !attempt.directReady)
+        attempt.stockConnection = stockConnected(nav, ProjectionMode, PathSize, player, origin);
+    return true;
+}
+
+// Prefer stock and reachable centers, then a verified shield exit, then the final direct search.
 bool RecoverCenter(Attempt& attempt, void* nav, const Vec* origin, float radius, Vec* out) noexcept {
+    if (attempt.directReady) return Accept(attempt, attempt.center, Source::Direct, out);
+    attempt.searchRadius = radius;
     Vec initial{};
     const bool found = stockCenter(nav, CenterMode, PathSize, origin, radius, &initial) && Valid(initial);
-    if (found && !attempt.relaxed) {
-        if (!attempt.hasProof) return Accept(attempt, initial, attempt.source, out);
-        if (FallbackCenter(attempt, nav, attempt.proof, radius, initial))
-            return Accept(attempt, initial, attempt.proof.source, out);
-    }
+    if (found && attempt.stockConnection) return Accept(attempt, initial, Source::Stock, out);
+    const bool fits = found && FitsSquad(attempt, radius, initial);
+    if (fits && ReachesPawn(attempt, nav, initial))
+        return Accept(attempt, initial, attempt.usedAnchor ? attempt.anchors[0].source : Source::Player, out);
+
     BuildAnchors(attempt, nav);
+    Vec shieldCenter{};
+    Source shieldSource = Source::Stock;
     for (size_t i = 0; i < attempt.anchorCount; ++i) {
         const auto& anchor = attempt.anchors[i];
-        if (!attempt.relaxed && DistanceSquared(*origin, anchor.position) == 0.0f) continue;
+        if (fits && shieldSource == Source::Stock && ReachesShieldExit(attempt, nav, anchor, initial)) {
+            shieldCenter = initial;
+            shieldSource = anchor.source;
+        }
+        if (DistanceSquared(*origin, anchor.position) == 0.0f) continue;
         Vec candidate{};
-        if (stockCenter(nav, CenterMode, PathSize, &anchor.position, radius, &candidate) &&
-            FallbackCenter(attempt, nav, anchor, radius, candidate)) return Accept(attempt, candidate, anchor.source, out);
+        if (!stockCenter(nav, CenterMode, PathSize, &anchor.position, radius, &candidate) ||
+            !FitsSquad(attempt, radius, candidate)) continue;
+        if (ReachesPawn(attempt, nav, candidate)) return Accept(attempt, candidate, anchor.source, out);
+        if (shieldSource == Source::Stock && ReachesShieldExit(attempt, nav, anchor, candidate)) {
+            shieldCenter = candidate;
+            shieldSource = anchor.source;
+        }
     }
-    // Where no shield requires a verified approach, permit the explicitly relaxed stock result.
-    if (found && attempt.relaxed && !attempt.shieldCount)
-        return Accept(attempt, initial, Source::Relaxed, out);
-    return false;
+    if (shieldSource != Source::Stock) return Accept(attempt, shieldCenter, shieldSource, out);
+    return FindDirectCenter(attempt, nav) && Accept(attempt, attempt.center, Source::Direct, out);
 }
 
 // Record real player-side surface points before this shield modifies the cave graph.
@@ -369,7 +429,7 @@ const char* SourceName(Source source) noexcept {
     case Source::ShieldInside: return "shield_inside";
     case Source::ShieldOutside: return "shield_outside";
     case Source::ShieldRim: return "shield_rim_side_unknown";
-    case Source::Relaxed: return "relaxed_connectivity";
+    case Source::Direct: return "direct_center";
     }
     return "unknown";
 }
