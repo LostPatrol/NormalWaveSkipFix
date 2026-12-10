@@ -1,0 +1,7 @@
+# Local build products and game diagnostic output.
+/dist/
+/build/
+*.obj
+*.pdb
+*.dll
+*.log
