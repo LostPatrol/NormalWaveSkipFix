@@ -7,7 +7,7 @@ Install PowerShell 7, Visual Studio C++ with x64 MASM and a Windows SDK. Check o
 pwsh -File .\scripts\Build.ps1 -GameExe '<path to FSD-Win64-Shipping.exe>'
 ```
 
-Use the locally installed Windows Steam build `27111607`. The script validates the real executable, checks detour construction on a scratch image, runs offline recovery checks and writes the ZIP to `dist/`. Specify `-BuildDirectory` to retain build evidence at a chosen location.
+Use the locally installed Windows Steam build `27284476`. The script validates the real executable, checks detour construction on a scratch image, runs offline recovery checks and writes the ZIP to `dist/`. Specify `-BuildDirectory` to retain build evidence at a chosen location.
 
 ## Runtime
 

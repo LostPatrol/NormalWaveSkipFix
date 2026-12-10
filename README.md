@@ -3,11 +3,11 @@
 
 Recovers Deep Rock Galactic's unannounced natural waves when the stock director cannot find a spawn center. It tries other dwarves and terrain-checked shield edges, then gives temporary navigation failures a short retry window with the original wave difficulty.
 
-**Test prerelease for Windows Steam build `27111607`.** Install on the host or solo instance. Joining players can use the unmodified game.
+**Test prerelease for Windows Steam build `27284476`.** Install on the host or solo instance. Joining players can use the unmodified game.
 
 ## Install
 
-1. Download the ZIP from the [v0.1.1 prerelease](https://github.com/LostPatrol/NormalWaveSkipFix/releases/tag/v0.1.1). Close the game and enable UE4SS in MintCat.
+1. Download the ZIP from the [v0.1.2 prerelease](https://github.com/LostPatrol/NormalWaveSkipFix/releases/tag/v0.1.2). Close the game and enable UE4SS in MintCat.
 2. Choose **Add Mod → Local**, select the ZIP, enable the mod, and save.
 3. Launch through MintCat. The log beside the DLL reports `hooks_active` when the game build matches.
 
